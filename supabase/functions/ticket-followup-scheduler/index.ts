@@ -45,20 +45,58 @@ async function callTrackingProtocol(protocol: any, orderId: string): Promise<any
   }
 }
 
-function buildFollowUpMessage(ticket: any, orderData: any): string {
-  const orderStatus = orderData?.status || orderData?.order_data?.status || null;
-  const courier = orderData?.courier || orderData?.order_data?.courier || null;
-  const lastUpdate = orderData?.lastUpdateDate || orderData?.order_data?.lastUpdateDate || null;
+async function generateAIFollowUp(
+  ticket: any,
+  orderData: any,
+  apiKey: string,
+): Promise<string> {
+  const trackingJson = JSON.stringify(orderData, null, 2).slice(0, 1000);
 
-  const dateStr = lastUpdate
-    ? new Date(lastUpdate).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' })
-    : null;
+  const systemPrompt = `You are a helpful customer support assistant for Markaz, a Pakistani reselling platform.
+Your job is to send a friendly follow-up message to a reseller about their delivery complaint ticket.
+Write ONLY in Roman Urdu (Urdu words written in English letters). Keep it short — 3 to 5 lines max.
+Always end with: "Agar masla hal ho gaya to kuch karne ki zaroorat nahi. Agar abhi bhi problem hai to 'Reopen Ticket' button dabayein."
+Do NOT use bullet points. Write in a warm, human tone like a support agent.`;
 
-  if (orderData?.error || (!orderStatus && !courier)) {
-    return `📦 Follow-up on your ticket ${ticket.ticket_number}:\n\nHum ne aap ke order ${ticket.order_id} ka status check kiya lekin abhi tracking available nahi hai. Agar aap ka masla hal nahi hua to neeche "Reopen Ticket" button dabayein aur agent aap ki madad karega.`;
+  const userPrompt = `Ticket: ${ticket.ticket_number}
+Order ID: ${ticket.order_id}
+Original complaint: ${ticket.description || 'Delivery issue'}
+Tracking data from courier:
+${trackingJson}
+
+Write a follow-up message to the reseller based on this tracking update.`;
+
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'anthropic/claude-haiku-5-5',
+        max_tokens: 300,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+
+    const data = await res.json();
+    const text = data?.choices?.[0]?.message?.content?.trim();
+    if (text) return text;
+  } catch (err: any) {
+    console.error('[followup] AI call failed:', err.message);
   }
 
-  return `📦 Follow-up on your ticket ${ticket.ticket_number}:\n\nAap ke order ${ticket.order_id} ka latest update:\n\n• Status: ${orderStatus || 'N/A'}\n• Courier: ${courier || 'N/A'}${dateStr ? `\n• Last Update: ${dateStr}` : ''}\n\nAgar aap ka masla hal ho gaya hai to koi action ki zaroorat nahi. Agar abhi bhi koi problem hai to neeche "Reopen Ticket" button dabayein — agent priority par handle karega.`;
+  // Fallback if AI fails
+  const orderStatus = orderData?.status || orderData?.order_data?.status || null;
+  const courier = orderData?.courier || orderData?.order_data?.courier || null;
+  if (orderData?.error || (!orderStatus && !courier)) {
+    return `📦 Aap ke ticket ${ticket.ticket_number} ka follow-up:\n\nHum ne aap ke order ${ticket.order_id} ka status check kiya lekin abhi tracking update available nahi hai. Agar aap ka masla hal nahi hua to neeche "Reopen Ticket" button dabayein aur agent aap ki madad karega.`;
+  }
+  return `📦 Aap ke ticket ${ticket.ticket_number} ka follow-up:\n\nAap ke order ${ticket.order_id} ki latest status ${orderStatus || 'N/A'} hai (Courier: ${courier || 'N/A'}). Agar masla hal ho gaya to kuch karne ki zaroorat nahi. Agar abhi bhi problem hai to "Reopen Ticket" button dabayein.`;
 }
 
 Deno.serve(async (req) => {
@@ -70,10 +108,19 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
     );
 
-    // ── 1. Find all pending follow-up tickets ────────────────────────────────
+    // ── 1. AI config ─────────────────────────────────────────────────────────
+    const { data: config } = await supabase
+      .from('ai_config')
+      .select('claude_api_key')
+      .eq('id', 1)
+      .single();
+
+    const apiKey = config?.claude_api_key || '';
+
+    // ── 2. Find all pending follow-up tickets ────────────────────────────────
     const { data: tickets, error: ticketsError } = await supabase
       .from('tickets')
-      .select('id, ticket_number, order_id, issue_type, reseller_name')
+      .select('id, ticket_number, order_id, issue_type, reseller_name, description')
       .eq('followup_status', 'pending')
       .lte('followup_at', new Date().toISOString())
       .limit(50);
@@ -86,7 +133,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    // ── 2. Get the tracking protocol ─────────────────────────────────────────
+    // ── 3. Get the tracking protocol ─────────────────────────────────────────
     const { data: protocols } = await supabase
       .from('ai_protocols')
       .select('*, ai_protocol_params(*)')
@@ -96,7 +143,7 @@ Deno.serve(async (req) => {
 
     const trackingProtocol = protocols?.[0] || null;
 
-    // ── 3. Process each ticket ───────────────────────────────────────────────
+    // ── 4. Process each ticket ───────────────────────────────────────────────
     let processed = 0;
     let failed = 0;
 
@@ -108,8 +155,8 @@ Deno.serve(async (req) => {
           orderData = await callTrackingProtocol(trackingProtocol, ticket.order_id);
         }
 
-        // Build the follow-up message
-        const followUpText = buildFollowUpMessage(ticket, orderData);
+        // Build the follow-up message using AI
+        const followUpText = await generateAIFollowUp(ticket, orderData, apiKey);
 
         // Post the message into the ticket thread
         const { error: msgError } = await supabase.from('messages').insert({

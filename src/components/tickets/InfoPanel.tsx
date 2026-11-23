@@ -295,6 +295,11 @@ const InfoPanel = ({ ticketId, onNextTicket, onClose }: InfoPanelProps) => {
       const updates: any = { status: newStatus };
       if (newStatus === 'Resolved') {
         updates.resolved_by = profile?.id;
+        // Schedule AI follow-up 36 hours later for delivery tickets
+        if (ticket?.issue_type === 'Delivery Issues') {
+          updates.followup_status = 'pending';
+          updates.followup_at = new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString();
+        }
       }
 
       const { error } = await supabase

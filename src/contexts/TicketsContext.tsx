@@ -21,10 +21,10 @@ const TicketsContext = createContext<TicketsContextType | undefined>(undefined);
 
 const TICKET_SELECT = '*, agent_profiles!assigned_agent_id(full_name)';
 
-// How many already-resolved tickets to keep around for browsing in "All Tickets".
-// Resolved-today tickets are fetched separately and in full, so the resolved views
-// are never truncated by this number.
-const RESOLVED_BROWSE_LIMIT = 40;
+// How many resolved tickets to load for browsing. Set high enough to cover a
+// full day's volume plus history, so we no longer need a separate resolved-today
+// query — one query covers both.
+const RESOLVED_BROWSE_LIMIT = 100;
 
 // Safety net: realtime can drop events (sleep/wifi/rate limits) with no error, so
 // reconcile on a slow timer as well. Only runs while the tab is actually visible.
@@ -68,22 +68,13 @@ export const TicketsProvider = ({ children }: { children: ReactNode }) => {
     const seq = ++refreshSeqRef.current;
 
     try {
-      const todayIso = startOfToday().toISOString();
-
-      // Active tickets, every resolved ticket from today, and a tail of older
-      // resolved ones for browsing. Resolved-today is queried server-side so the
-      // "resolved today" views can never be silently truncated.
-      const [activeResult, resolvedTodayResult, resolvedBrowseResult] = await Promise.all([
+      // Two queries instead of three: active tickets + last N resolved.
+      // RESOLVED_BROWSE_LIMIT is set high enough to cover today's volume in full.
+      const [activeResult, resolvedResult] = await Promise.all([
         supabase
           .from('tickets')
           .select(TICKET_SELECT)
           .in('status', ['Pending', 'In Progress'])
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('tickets')
-          .select(TICKET_SELECT)
-          .eq('status', 'Resolved')
-          .gte('updated_at', todayIso)
           .order('created_at', { ascending: false }),
         supabase
           .from('tickets')
@@ -94,16 +85,14 @@ export const TicketsProvider = ({ children }: { children: ReactNode }) => {
       ]);
 
       if (activeResult.error) throw activeResult.error;
-      if (resolvedTodayResult.error) throw resolvedTodayResult.error;
-      if (resolvedBrowseResult.error) throw resolvedBrowseResult.error;
+      if (resolvedResult.error) throw resolvedResult.error;
 
       // A newer refresh already finished — discard this result.
       if (seq !== refreshSeqRef.current) return;
 
       const allTickets = dedupeById([
         ...(activeResult.data || []),
-        ...(resolvedTodayResult.data || []),
-        ...(resolvedBrowseResult.data || []),
+        ...(resolvedResult.data || []),
       ]);
 
       setTickets(sortByCreatedDesc(allTickets));

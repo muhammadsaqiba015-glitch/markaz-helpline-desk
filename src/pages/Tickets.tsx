@@ -16,17 +16,33 @@ export type ViewType =
   | 'all-tickets'
   | 'ai-handling';
 
+const SESSION_VIEW_KEY = 'crm_current_view';
+const SESSION_TICKET_KEY = 'crm_selected_ticket';
+
 const Tickets = () => {
   const { profile } = useAuth();
-  const [currentView, setCurrentView] = useState<ViewType>('my-open');
-  const currentViewRef = useRef<ViewType>('my-open');
-  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [currentView, setCurrentView] = useState<ViewType>(() => {
+    try { return (sessionStorage.getItem(SESSION_VIEW_KEY) as ViewType) || 'my-open'; } catch { return 'my-open'; }
+  });
+  const currentViewRef = useRef<ViewType>(currentView);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(() => {
+    try { return sessionStorage.getItem(SESSION_TICKET_KEY); } catch { return null; }
+  });
   const [showInfo, setShowInfo] = useState(true);
   const [ticketsList, setTicketsList] = useState<any[]>([]);
 
   const handleViewChange = (view: ViewType) => {
     currentViewRef.current = view;
     setCurrentView(view);
+    try { sessionStorage.setItem(SESSION_VIEW_KEY, view); } catch {}
+  };
+
+  const handleSelectTicket = (id: string | null) => {
+    setSelectedTicketId(id);
+    try {
+      if (id) sessionStorage.setItem(SESSION_TICKET_KEY, id);
+      else sessionStorage.removeItem(SESSION_TICKET_KEY);
+    } catch {}
   };
 
   const handleNextTicket = () => {
@@ -34,11 +50,11 @@ const Tickets = () => {
 
     const currentIndex = ticketsList.findIndex(t => t.id === selectedTicketId);
     const nextIndex = (currentIndex + 1) % ticketsList.length;
-    setSelectedTicketId(ticketsList[nextIndex].id);
+    handleSelectTicket(ticketsList[nextIndex].id);
   };
 
   useKeyboardShortcuts({
-    onCloseTicket: () => setSelectedTicketId(null),
+    onCloseTicket: () => handleSelectTicket(null),
     onNextTicket: handleNextTicket
   });
 
@@ -52,7 +68,7 @@ const Tickets = () => {
         <TicketList
           currentView={currentView}
           selectedTicketId={selectedTicketId}
-          onSelectTicket={setSelectedTicketId}
+          onSelectTicket={handleSelectTicket}
           onTicketOpen={(ticket) => {
             const view = currentViewRef.current;
 
@@ -84,7 +100,7 @@ const Tickets = () => {
           ticketId={selectedTicketId}
           onToggleInfo={() => setShowInfo(!showInfo)}
           showInfo={showInfo}
-          onSelectTicket={setSelectedTicketId}
+          onSelectTicket={handleSelectTicket}
         />
 
         {/* Far Right - Info Panel */}
@@ -92,7 +108,7 @@ const Tickets = () => {
           <InfoPanel
             ticketId={selectedTicketId}
             onNextTicket={handleNextTicket}
-            onClose={() => setSelectedTicketId(null)}
+            onClose={() => handleSelectTicket(null)}
           />
         )}
       </div>

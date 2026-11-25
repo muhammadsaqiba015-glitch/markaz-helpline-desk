@@ -51,21 +51,30 @@ const InfoPanel = ({ ticketId, onNextTicket, onClose }: InfoPanelProps) => {
   const [ticketQuota, setTicketQuota] = useState(3);
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
   const { profile } = useAuth();
+  const singleFetchedIdRef = { current: null as string | null };
 
+  // Fetch agents once on mount — not on every ticket switch
   useEffect(() => {
-    if (ticketId) {
-      const currentTicket = tickets.find(t => t.id === ticketId);
-      fetchAgents();
+    fetchAgents();
+  }, []);
 
-      if (currentTicket) {
-        setTicket(currentTicket);
-        fetchResellerStats(currentTicket.reseller_id);
-      } else {
-        // Ticket not in loaded tickets, fetch from database
-        fetchSingleTicket(ticketId);
-      }
+  // Sync ticket header from the shared list (fires on every realtime update — cheap)
+  useEffect(() => {
+    if (!ticketId) return;
+    const currentTicket = tickets.find(t => t.id === ticketId);
+    if (currentTicket) {
+      setTicket(currentTicket);
+    } else if (singleFetchedIdRef.current !== ticketId) {
+      singleFetchedIdRef.current = ticketId;
+      fetchSingleTicket(ticketId);
     }
   }, [ticketId, tickets]);
+
+  // Fetch reseller stats only when the reseller changes — not on every realtime tick
+  const resellerId = ticket?.reseller_id;
+  useEffect(() => {
+    if (resellerId) fetchResellerStats(resellerId);
+  }, [resellerId]);
 
   const fetchResellerStats = async (resellerId: string) => {
     try {

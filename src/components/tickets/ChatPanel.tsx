@@ -135,14 +135,16 @@ const ChatPanel = ({ ticketId, onToggleInfo, showInfo, onSelectTicket }: ChatPan
     }
   }, [ticketId, tickets]);
 
-  // Messages, canned replies and the realtime channel depend only on which ticket
-  // is open. Keying these on `tickets` too meant the channel was torn down and
-  // rebuilt on every change to the shared list, which can drop incoming messages.
+  // Canned messages don't change per ticket — fetch once on mount
+  useEffect(() => {
+    fetchCannedMessages();
+  }, []);
+
+  // Messages and the realtime channel depend only on which ticket is open
   useEffect(() => {
     if (!ticketId) return;
 
     fetchTicketData();
-    fetchCannedMessages();
     const unsubscribe = subscribeToUpdates();
 
     return () => {
@@ -207,27 +209,15 @@ const ChatPanel = ({ ticketId, onToggleInfo, showInfo, onSelectTicket }: ChatPan
     if (!ticketId) return;
 
     try {
-      const { data: messagesData } = await supabase
-        .from('messages')
-        .select('*')
-        .eq('ticket_id', ticketId)
-        .order('created_at', { ascending: true });
+      const [messagesResult, notesResult, activitiesResult] = await Promise.all([
+        supabase.from('messages').select('*').eq('ticket_id', ticketId).order('created_at', { ascending: true }),
+        supabase.from('internal_notes').select('*').eq('ticket_id', ticketId).order('created_at', { ascending: true }),
+        supabase.from('ticket_activities').select('*').eq('ticket_id', ticketId).order('created_at', { ascending: true }),
+      ]);
 
-      const { data: notesData } = await supabase
-        .from('internal_notes')
-        .select('*')
-        .eq('ticket_id', ticketId)
-        .order('created_at', { ascending: true });
-
-      const { data: activitiesData } = await supabase
-        .from('ticket_activities')
-        .select('*')
-        .eq('ticket_id', ticketId)
-        .order('created_at', { ascending: true });
-
-      setActivities(activitiesData || []);
-      setMessages(messagesData || []);
-      setInternalNotes(notesData || []);
+      setMessages(messagesResult.data || []);
+      setInternalNotes(notesResult.data || []);
+      setActivities(activitiesResult.data || []);
     } catch (error) {
       console.error('Error fetching ticket data:', error);
     }

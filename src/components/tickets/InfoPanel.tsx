@@ -46,6 +46,7 @@ const InfoPanel = ({ ticketId, onNextTicket, onClose }: InfoPanelProps) => {
   const [updating, setUpdating] = useState(false);
   const [resellerStats, setResellerStats] = useState<ResellerStats | null>(null);
   const [showResolvedBreakdown, setShowResolvedBreakdown] = useState(false);
+  const [showFollowupDialog, setShowFollowupDialog] = useState(false);
   const [resellerStatus, setResellerStatus] = useState<'blocked' | 'restricted' | 'genuine'>('genuine');
   const [ticketQuota, setTicketQuota] = useState(3);
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
@@ -287,18 +288,27 @@ const InfoPanel = ({ ticketId, onNextTicket, onClose }: InfoPanelProps) => {
     }
   };
 
-  const handleStatusChange = async (newStatus: string) => {
-    if (!ticketId) return;
+  const handleStatusChange = (newStatus: string) => {
+    if (newStatus === 'Resolved') {
+      setShowFollowupDialog(true);
+    } else {
+      doResolve(newStatus, false);
+    }
+  };
 
+  const doResolve = async (newStatus: string, withFollowup: boolean) => {
+    if (!ticketId) return;
+    setShowFollowupDialog(false);
     setUpdating(true);
     try {
       const updates: any = { status: newStatus };
       if (newStatus === 'Resolved') {
         updates.resolved_by = profile?.id;
-        // Schedule AI follow-up 36 hours later for delivery tickets
-        if (ticket?.issue_type === 'Delivery Issues') {
+        if (withFollowup) {
           updates.followup_status = 'pending';
-          updates.followup_at = new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString();
+          updates.followup_at = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+        } else {
+          updates.followup_status = 'skipped';
         }
       }
 
@@ -311,10 +321,9 @@ const InfoPanel = ({ ticketId, onNextTicket, onClose }: InfoPanelProps) => {
 
       await refreshTickets();
 
-      // Create activity record
       let activityDetails = '';
       if (newStatus === 'Resolved') {
-        activityDetails = `${profile?.full_name} marked ticket as Resolved`;
+        activityDetails = `${profile?.full_name} marked ticket as Resolved${withFollowup ? ' (follow-up scheduled)' : ''}`;
       } else if (newStatus === 'Pending') {
         activityDetails = `${profile?.full_name} reopened the ticket`;
       } else {
@@ -331,9 +340,7 @@ const InfoPanel = ({ ticketId, onNextTicket, onClose }: InfoPanelProps) => {
       toast.success(`Status updated to ${newStatus}`);
 
       if (newStatus === 'Resolved') {
-        setTimeout(() => {
-          onNextTicket?.();
-        }, 500);
+        setTimeout(() => { onNextTicket?.(); }, 500);
       }
     } catch (error) {
       console.error('Error updating status:', error);
@@ -692,6 +699,32 @@ const InfoPanel = ({ ticketId, onNextTicket, onClose }: InfoPanelProps) => {
           </div>
         )}
       </div>
+      {/* Follow-up dialog */}
+      {showFollowupDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white rounded-xl shadow-xl p-6 mx-4 w-full max-w-sm">
+            <h3 className="text-base font-semibold text-gray-900 mb-1">Schedule Follow-up?</h3>
+            <p className="text-sm text-gray-500 mb-5">
+              Do you want to send an automated follow-up to this reseller in 24 hours?
+            </p>
+            <div className="flex gap-3">
+              <Button
+                className="flex-1 bg-green-600 hover:bg-green-700 text-white"
+                onClick={() => doResolve('Resolved', true)}
+              >
+                Yes, Schedule
+              </Button>
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => doResolve('Resolved', false)}
+              >
+                No, Skip
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

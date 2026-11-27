@@ -78,16 +78,37 @@ const InfoPanel = ({ ticketId, onNextTicket, onClose }: InfoPanelProps) => {
 
   const fetchResellerStats = async (resellerId: string) => {
     try {
-      // Get all tickets for this reseller
-      const { data: allTickets, error } = await supabase
-        .from('tickets')
-        .select('status, issue_type, created_at, ticket_source')
-        .eq('reseller_id', resellerId);
-      if (error) throw error;
+      // Limit to last 365 days — avoids loading thousands of rows for active resellers.
+      // Stats older than a year are not meaningful for the panel.
+      const oneYearAgo = new Date();
+      oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
 
-      if (!allTickets) {
-        setResellerStats(null);
-        return;
+      const [ticketsResult, profileResult] = await Promise.all([
+        supabase
+          .from('tickets')
+          .select('status, issue_type, created_at, ticket_source')
+          .eq('reseller_id', resellerId)
+          .gte('created_at', oneYearAgo.toISOString()),
+        supabase
+          .from('reseller_profiles')
+          .select('reseller_status, ticket_quota')
+          .eq('reseller_id', resellerId)
+          .single(),
+      ]);
+
+      if (ticketsResult.error) throw ticketsResult.error;
+      const allTickets = ticketsResult.data || [];
+
+      // Handle reseller profile
+      if (profileResult.data) {
+        setResellerStatus(profileResult.data.reseller_status);
+        setTicketQuota(profileResult.data.ticket_quota);
+      } else {
+        await supabase.from('reseller_profiles').insert({
+          reseller_id: resellerId, reseller_status: 'genuine', ticket_quota: 3
+        });
+        setResellerStatus('genuine');
+        setTicketQuota(3);
       }
 
       const now = new Date();
@@ -131,29 +152,6 @@ const InfoPanel = ({ ticketId, onNextTicket, onClose }: InfoPanelProps) => {
           byType: resolvedByType
         }
       });
-
-      // Fetch reseller profile status
-      const { data: profileData } = await supabase
-        .from('reseller_profiles')
-        .select('reseller_status, ticket_quota')
-        .eq('reseller_id', resellerId)
-        .single();
-
-      if (profileData) {
-        setResellerStatus(profileData.reseller_status);
-        setTicketQuota(profileData.ticket_quota);
-      } else {
-        // Create default profile if doesn't exist
-        await supabase
-          .from('reseller_profiles')
-          .insert({
-            reseller_id: resellerId,
-            reseller_status: 'genuine',
-            ticket_quota: 3
-          });
-        setResellerStatus('genuine');
-        setTicketQuota(3);
-      }
 
       // Count open tickets
       // setOpenTicketsCount(activeTickets.length);
